@@ -24,7 +24,7 @@ uses
   VFW,
   {$endif}
   {$ifdef unix}
-  videodev2, gtk2, gdk2, gdk2x, glib,
+  videodev2, gtk2, gdk2, gdk2x, glib2,
   {$endif}
   FileUtil
   ;
@@ -154,6 +154,45 @@ uses
   ;
 
 {$ifdef unix}
+(******************************************************************************
+ * Linux/V4L2 Implementation Notes
+ *
+ * The video capture on Linux is handled by the Video4Linux2 (V4L2) API.
+ * The process follows these general steps:
+ *
+ * 1. Device Enumeration:
+ *    - In `TMainForm.FormShow`, the code iterates through `/dev/video*` devices.
+ *    - For each device, it opens it and queries its capabilities using the
+ *      `VIDIOC_QUERYCAP` ioctl call.
+ *    - Discovered devices are added to the `TLBVideoCards` ListBox.
+ *
+ * 2. Camera Initialization (OpenCamera):
+ *    - The selected device is opened in read-write mode.
+ *    - The video format is negotiated using `VIDIOC_S_FMT`. The code tries
+ *      to set JPEG, RGB24, or YUYV formats.
+ *    - Buffers for memory-mapped I/O are requested via `VIDIOC_REQBUFS`.
+ *    - These buffers are then mapped into the application's memory space
+ *      using `mmap` and `VIDIOC_QUERYBUF`.
+ *    - The buffers are queued for capturing with `VIDIOC_QBUF`.
+ *    - Finally, video streaming is started with `VIDIOC_STREAMON`.
+ *
+ * 3. Frame Capturing (GetFrame):
+ *    - This procedure is called repeatedly by a thread (`ThCamera`).
+ *    - It dequeues a filled buffer from the driver using `VIDIOC_DQBUF`.
+ *    - The raw data from the buffer is converted to a displayable format.
+ *      - `yuv2ToData` converts YUYV to RGB.
+ *      - `RGB24ToData` handles raw RGB data.
+ *      - JPEG frames are handled by a different mechanism (not fully
+ *        implemented here for display, but format is supported).
+ *    - The processed image is drawn to a GTK drawing area.
+ *    - The buffer is re-queued with `VIDIOC_QBUF` to be filled again.
+ *
+ * 4. Closing the Camera (CloseCamera):
+ *    - Streaming is stopped with `VIDIOC_STREAMOFF`.
+ *    - Buffers are unmapped using `munmap`.
+ *    - The device file handle is closed.
+ ******************************************************************************)
+
 {ThCamera}
 constructor ThCamera.Create();
 begin
@@ -404,27 +443,19 @@ end;
 
 procedure TMainForm.GetResolution(Larghezza, Altezza: PInteger);
 begin
+  // Hardcoded resolution.
+  // The UI for selecting other resolutions has been commented out.
   Larghezza^:= 640;
   Altezza^:= 480;
-  {
-  case TCBResolution.ItemIndex of
-    0: begin
-      Larghezza^:= 320;
-      Altezza^:= 240;
-    end;
-    1: begin
-      Larghezza^:= 640;
-      Altezza^:= 480;
-    end;
-    2: begin
-      Larghezza^:= 800;
-      Altezza^:= 600;
-    end;
-  end;   }
 end;
 
 procedure TMainForm.yuv2ToData(Src, Dest: PLongWord; Size: Integer);
-// http://en.wikipedia.org/wiki/YUV
+// Converts a YUYV format frame to RGB.
+// YUYV is a packed format where 2 pixels share U and V (chrominance) components,
+// but have their own Y (luminance) component.
+// This function unpacks the YUYV data and applies the standard conversion
+// formula to get the RGB value for each pixel.
+// See: http://en.wikipedia.org/wiki/YUV
 var
   I: Integer;
   R, G, B, U, Y1, V, Y2: Integer;
@@ -451,11 +482,15 @@ begin
 end;
 
 procedure TMainForm.RGB24ToData(Src, Dest: PLongWord);
+// Copies raw RGB24 data from the video buffer to the destination image data.
+// It reconstructs the 32-bit RGB LongWord from the three separate 8-bit
+// R, G, and B components in the buffer.
 var
   I: LongWord;
 begin
   I:= 0;
   while I< vbuf.bytesused do begin
+    // Combine R, G, B bytes into a single LongWord (assuming RGB byte order)
     Dest^:= (VideoBuffer[vbuf.index][I] shl 16) + (VideoBuffer[vbuf.index][I+ 1] shl 8) + VideoBuffer[vbuf.index][I+ 2];
     Inc(I, 3);
     Inc(Dest);
@@ -580,9 +615,6 @@ var
   SaveDialog: TSelectDirectoryDialog;
   TRGBImage: TRGB32Bitmap;
 begin
-  // set video input
-  I:= 0;//TSEInput.Value;
-  if FpIOCtl(FHandle, VIDIOC_S_INPUT, @I)< 0 then TMLog.Lines.Append('Could not set video input');
   // get the ready to use buffer
   FillChar(vbuf, sizeof(v4l2_buffer), 0);
   vbuf._type:= V4L2_BUF_TYPE_VIDEO_CAPTURE;

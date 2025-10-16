@@ -1,0 +1,29 @@
+# Lazarus/FPC compilation artifacts
+/source/lib/
+/source/LazWebCam
+/source/LazWebCam.dbg
+/source/*.o
+/source/*.ppu
+/source/*.compiled
+/source/*.or
+/source/*.~
+/source/backup/
+
+# General Lazarus files
+*.lps
+*.lps.bak
+*.local
+*.bak
+*.~
+__history/
+__recovery/
+lib/
+backup/
+*.compiled
+*.dbg
+*.o
+*.or
+*.ppu
+*~
+LazWebCam
+LazWebCam.dbg
